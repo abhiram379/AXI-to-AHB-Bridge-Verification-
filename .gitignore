@@ -1,0 +1,29 @@
+# Simulation outputs
+sim/
+csrc/
+simv
+simv.daidir/
+work/
+INCA_libs/
+
+# Waveforms
+*.vcd
+*.vpd
+*.wlf
+*.fsdb
+
+# Logs
+*.log
+transcript
+*.jou
+
+# Coverage
+*.ucdb
+*.vdb
+coverage/
+
+# Temporary files
+*.tmp
+*.bak
+*.swp
+*~
