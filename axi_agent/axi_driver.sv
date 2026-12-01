@@ -872,7 +872,7 @@ class axi_driver extends uvm_driver #(axi_xtn);
 
         end
         while(vif.axi_drv_cb.awready !== 1'b1);
-
+`uvm_info("AXI_DRV_DBG", $sformatf("AW handshake DONE @ %0t  awaddr=%0h", $time, xtn.awaddr), UVM_LOW)
 
         // Address handshake completed.
 
@@ -927,7 +927,7 @@ class axi_driver extends uvm_driver #(axi_xtn);
 
             end
             while(vif.axi_drv_cb.wready !== 1'b1);
-
+`uvm_info("AXI_DRV_DBG", $sformatf("W beat %0d DONE @ %0t  wdata=%0h", i, $time, xtn.wdata[i]), UVM_LOW)
 
             // Beat accepted.
 
@@ -967,7 +967,7 @@ class axi_driver extends uvm_driver #(axi_xtn);
 
         end
         while(vif.axi_drv_cb.bvalid !== 1'b1);
-
+`uvm_info("AXI_DRV_DBG", $sformatf("B response DONE @ %0t  bresp=%0b", $time, vif.axi_drv_cb.bresp), UVM_LOW)
 
         // Response handshake completed.
 
@@ -1011,7 +1011,7 @@ class axi_driver extends uvm_driver #(axi_xtn);
 
         end
         while(vif.axi_drv_cb.arready !== 1'b1);
-
+`uvm_info("AXI_DRV_DBG", $sformatf("AR handshake DONE @ %0t  araddr=%0h", $time, xtn.araddr), UVM_LOW)
 
         // Read address handshake completed.
 
@@ -1051,7 +1051,7 @@ class axi_driver extends uvm_driver #(axi_xtn);
 
             end
             while(vif.axi_drv_cb.rvalid !== 1'b1);
-
+`uvm_info("AXI_DRV_DBG", $sformatf("R beat %0d DONE @ %0t  rdata=%0h", i, $time, vif.axi_drv_cb.rdata), UVM_LOW)
 
             // Check RLAST on the expected beat.
 

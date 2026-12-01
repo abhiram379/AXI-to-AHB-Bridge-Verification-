@@ -45,7 +45,7 @@ task collect_data();
 
     axi_reset_agent_monitor_port.write(xtn);
 
-    `uvm_info(get_type_name(),$sformatf("AXI RESET MONITOR\n%s",xtn.sprint()),UVM_LOW)
+    `uvm_info(get_type_name(),$sformatf("AXI RESET MONITOR\n%s",xtn.sprint()),UVM_HIGH)
 
 endtask
 

@@ -90,4 +90,9 @@ initial
 		
 	end
 	
+	initial begin
+    $fsdbDumpfile("wave2.fsdb");
+    $fsdbDumpvars(0, Top);
+end
+	
 endmodule

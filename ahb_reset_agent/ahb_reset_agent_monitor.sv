@@ -45,7 +45,7 @@ class ahb_reset_agent_monitor extends uvm_monitor;
 
         ahb_reset_agent_monitor_port.write(xtn);
 
-        `uvm_info(get_type_name(),$sformatf("AHB RESET MONITOR\n%s",xtn.sprint()),UVM_LOW)
+        `uvm_info(get_type_name(),$sformatf("AHB RESET MONITOR\n%s",xtn.sprint()),UVM_HIGH)
 
     endtask
 
