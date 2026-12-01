@@ -1,235 +1,227 @@
-// AXI monitor - one free-running thread per channel.
-//
-// Fixes versus the old version:
-//  * no fork/join_any inside a forever loop (that spawned a new set of 6 threads
-//    every iteration and left the old ones running -> duplicate captures)
-//  * no shared semaphores or shared class-member transaction handles
-//  * every handshake is detected once, on a clock edge (valid && ready)
-//  * each transaction is a separate object (the old axi_xtn2 = axi_xtn1 only
-//    copied the handle, so AW/W/B all pointed at the same object)
-//  * the analysis ports are actually written
-//
-// Port meaning (check this against your scoreboard):
-//   axi_monitor_port            : completed WRITE  (AW + W + B)
-//   axi_write_data_monitor_port : write after its last W beat (AW + W, no B yet)
-//   axi_read_data_monitor_port  : completed READ   (AR + R)
-//
-// Assumes AW arrives before the last W beat, which is what your driver does.
-// UNTESTED - no simulator or interface file was available.
-
 class axi_monitor extends uvm_monitor;
 
-	`uvm_component_utils(axi_monitor)
+`uvm_component_utils(axi_monitor)
 
-	axi_agent_config axi_agent_configh;
+axi_agent_config axi_agent_configh;
+virtual axi_if.AXI_MON_MP vif;
 
-	virtual axi_if.AXI_MON_MP vif;
+uvm_analysis_port #(axi_xtn) axi_monitor_port;
+uvm_analysis_port #(axi_xtn) axi_write_data_monitor_port;
+uvm_analysis_port #(axi_xtn) axi_read_data_monitor_port;
 
-	uvm_analysis_port #(axi_xtn) axi_monitor_port;
-	uvm_analysis_port #(axi_xtn) axi_write_data_monitor_port;
-	uvm_analysis_port #(axi_xtn) axi_read_data_monitor_port;
+axi_xtn req,req1,req2,req3,req4,axi_wd,axi_rd;
+//axi_xtn q1[$],q2[$];                 // ORIGINAL
+axi_xtn q1[$],q2[$],q3[$];             // FIX: q3 = separate queue for write data -> write response
 
-	axi_xtn aw_q[$];   // AW seen, waiting for last W beat
-	axi_xtn b_q[$];    // AW + W seen, waiting for B
-	axi_xtn ar_q[$];   // AR seen, waiting for last R beat
+semaphore sem1 = new();
+semaphore sem2 = new();
+semaphore sem3 = new(1);
+semaphore sem4 = new(1);
+semaphore sem5 = new(1);
+semaphore sem6 = new();
+semaphore sem7 = new(1);
+semaphore sem8 = new(1);
 
-	bit [63:0] wdata_beats[$];
-	bit [7:0]  wstrb_beats[$];
-	bit [63:0] rdata_beats[$];
-	bit [1:0]  rresp_beats[$];
+function new(string name="axi_monitor",uvm_component parent);
+super.new(name,parent);
 
-	function new(string name = "axi_monitor", uvm_component parent);
-		super.new(name, parent);
-		axi_monitor_port            = new("axi_monitor_port", this);
-		axi_write_data_monitor_port = new("axi_write_data_monitor_port", this);
-		axi_read_data_monitor_port  = new("axi_read_data_monitor_port", this);
-	endfunction
+axi_monitor_port=new("axi_monitor_port",this);
+axi_write_data_monitor_port=new("axi_write_data_monitor_port",this);
+axi_read_data_monitor_port=new("axi_read_data_monitor_port",this);
+endfunction
 
-	function void build_phase(uvm_phase phase);
-		super.build_phase(phase);
-		if(!uvm_config_db #(axi_agent_config)::get(this, "", "axi_agent_config", axi_agent_configh))
-			`uvm_fatal("CONFIG", "cannot get axi_agent_config")
-	endfunction
+function void build_phase(uvm_phase phase);
+super.build_phase(phase);
 
-	function void connect_phase(uvm_phase phase);
-		super.connect_phase(phase);
-		vif = axi_agent_configh.vif1;
-		if(vif == null)
-			`uvm_fatal("VIF", "AXI virtual interface is NULL")
-	endfunction
+if(!uvm_config_db #(axi_agent_config)::get(this,"","axi_agent_config",axi_agent_configh))
+  `uvm_fatal(get_type_name(),"Cannot get config")
 
-	task run_phase(uvm_phase phase);
-		fork
-			mon_aw();
-			mon_w();
-			mon_b();
-			mon_ar();
-			mon_r();
-		join
-	endtask
+endfunction
 
-	// ------------------------------------------------
-	// helper: independent copy (axi_xtn has no do_copy)
-	// ------------------------------------------------
-	function axi_xtn dup(axi_xtn s);
-		axi_xtn d = axi_xtn::type_id::create("axi_xtn_copy");
-		d.awid = s.awid;   d.awaddr = s.awaddr;   d.awlen = s.awlen;
-		d.awsize = s.awsize; d.awburst = s.awburst;
-		d.awvalid = s.awvalid; d.awready = s.awready;
-		d.wid = s.wid;     d.wdata = s.wdata;     d.wstrb = s.wstrb;
-		d.wlast = s.wlast; d.wvalid = s.wvalid;   d.wready = s.wready;
-		d.bid = s.bid;     d.bresp = s.bresp;
-		d.bvalid = s.bvalid; d.bready = s.bready;
-		d.arid = s.arid;   d.araddr = s.araddr;   d.arlen = s.arlen;
-		d.arsize = s.arsize; d.arburst = s.arburst;
-		d.arvalid = s.arvalid; d.arready = s.arready;
-		d.rid = s.rid;     d.rdata = s.rdata;     d.rresp = s.rresp;
-		d.rlast = s.rlast; d.rvalid = s.rvalid;   d.rready = s.rready;
-		return d;
-	endfunction
+function void connect_phase(uvm_phase phase);
+  super.connect_phase(phase);
+  vif=axi_agent_configh.vif1;
+endfunction
 
-	// ------------------------------------------------
-	// WRITE ADDRESS
-	// ------------------------------------------------
-	task mon_aw();
-		axi_xtn xtn;
-		forever begin
-			@(vif.axi_mon_cb);
-			if(vif.axi_mon_cb.awvalid === 1'b1 && vif.axi_mon_cb.awready === 1'b1) begin
-				xtn = axi_xtn::type_id::create("aw_xtn");
-				xtn.awid    = vif.axi_mon_cb.awid;
-				xtn.awaddr  = vif.axi_mon_cb.awaddr;
-				xtn.awlen   = vif.axi_mon_cb.awlen;
-				xtn.awsize  = vif.axi_mon_cb.awsize;
-				xtn.awburst = vif.axi_mon_cb.awburst;
-				xtn.awvalid = 1'b1;
-				xtn.awready = 1'b1;
-				aw_q.push_back(xtn);
-				`uvm_info(get_type_name(),
-				          $sformatf("AW handshake awaddr=%0h awlen=%0d", xtn.awaddr, xtn.awlen),
-				          UVM_MEDIUM)
-			end
-		end
-	endtask
+task run_phase(uvm_phase phase);
+  super.run_phase(phase);
+  forever
+    begin
+      collect_data();
+    end
+endtask
 
-	// ------------------------------------------------
-	// WRITE DATA
-	// ------------------------------------------------
-	task mon_w();
-		axi_xtn xtn;
-		bit [7:0] last_wid;
-		forever begin
-			@(vif.axi_mon_cb);
-			if(vif.axi_mon_cb.wvalid === 1'b1 && vif.axi_mon_cb.wready === 1'b1) begin
-				wdata_beats.push_back(vif.axi_mon_cb.wdata);
-				wstrb_beats.push_back(vif.axi_mon_cb.wstrb);
-				last_wid = vif.axi_mon_cb.wid;
 
-				if(vif.axi_mon_cb.wlast === 1'b1) begin
-					if(aw_q.size() == 0)
-						`uvm_error("AXI_MON", "last W beat seen with no matching AW")
-					else begin
-						xtn = aw_q.pop_front();
-						xtn.wid    = last_wid;
-						xtn.wdata  = wdata_beats;
-						xtn.wstrb  = wstrb_beats;
-						xtn.wlast  = 1'b1;
-						xtn.wvalid = 1'b1;
-						xtn.wready = 1'b1;
-						b_q.push_back(xtn);
-						axi_write_data_monitor_port.write(dup(xtn));
-						`uvm_info(get_type_name(),
-						          $sformatf("W done, %0d beat(s)", xtn.wdata.size()),
-						          UVM_MEDIUM)
-					end
-					wdata_beats.delete();
-					wstrb_beats.delete();
-				end
-			end
-		end
-	endtask
+task collect_data();
+  req=axi_xtn::type_id::create("axi_xtn");
+  fork
+    begin
+      sem3.get(1);
+      write_address_channel();         // FIX: this call was missing -> caused the zero-time infinite loop
+      sem1.put(1);
+      sem3.put(1);
+    end
+    begin
+      sem4.get(1);
+      sem1.get(1);
+      write_data_channel(q1.pop_front());
+      sem2.put(1);
+      sem4.put(1);
+    end
+    begin
+      sem5.get(1);
+      sem2.get(1);
+      //write_response_channel(q1.pop_front());   // ORIGINAL
+      write_response_channel(q3.pop_front());     // FIX: pop from q3 so transactions don't get mixed up
+      sem5.put(1);
+    end
+    begin
+      sem7.get(1);
+      read_address_channel();
+      sem6.put(1);
+      sem7.put(1);
+    end
+    begin
+      sem8.get(1);
+      sem6.get(1);
+      read_data_channel(q2.pop_front());
+      sem8.put(1);
+    end
+  join_any
+  //req.print();                                                                         // ORIGINAL
+  //`uvm_info(get_full_name(),$sformatf("From the axi monitor \n %0s",req.sprint()),UVM_LOW);  // ORIGINAL - prints mostly empty req every time
+endtask
 
-	// ------------------------------------------------
-	// WRITE RESPONSE
-	// ------------------------------------------------
-	task mon_b();
-		axi_xtn xtn;
-		forever begin
-			@(vif.axi_mon_cb);
-			if(vif.axi_mon_cb.bvalid === 1'b1 && vif.axi_mon_cb.bready === 1'b1) begin
-				if(b_q.size() == 0)
-					`uvm_error("AXI_MON", "B response with no outstanding write")
-				else begin
-					xtn = b_q.pop_front();
-					xtn.bid    = vif.axi_mon_cb.bid;
-					xtn.bresp  = vif.axi_mon_cb.bresp;
-					xtn.bvalid = 1'b1;
-					xtn.bready = 1'b1;
-					axi_monitor_port.write(xtn);
-					`uvm_info(get_type_name(),
-					          $sformatf("B handshake bresp=%0d, write complete\n%s", xtn.bresp, xtn.sprint()),
-					          UVM_MEDIUM)
-				end
-			end
-		end
-	endtask
+task write_address_channel();
+  //wait((vif.axi_mon_cb.awvalid===1) && (vif.axi_mon_cb.awready===1))   // ORIGINAL - could catch the same handshake twice
+  @(vif.axi_mon_cb);                                                                                   // FIX: sample on a clock edge
+  while(!((vif.axi_mon_cb.awvalid===1) && (vif.axi_mon_cb.awready===1))) @(vif.axi_mon_cb);            // FIX: one check per edge
+  req.awid = vif.axi_mon_cb.awid;
+  req.awvalid=vif.axi_mon_cb.awvalid;
+  req.awready=vif.axi_mon_cb.awready;
+  req.awaddr = vif.axi_mon_cb.awaddr;
+  req.awlen = vif.axi_mon_cb.awlen;
+  req.awsize = vif.axi_mon_cb.awsize;
+  req.awburst = vif.axi_mon_cb.awburst;
+  q1.push_back(req);
+  //@(vif.axi_mon_cb);   // ORIGINAL - not needed, next call starts with its own @
+  `uvm_info(get_full_name(),$sformatf("From the axi_monitor - WRITE ADDRESS CHANNEL \n %0s", req.sprint()),UVM_LOW);
+endtask
 
-	// ------------------------------------------------
-	// READ ADDRESS
-	// ------------------------------------------------
-	task mon_ar();
-		axi_xtn xtn;
-		forever begin
-			@(vif.axi_mon_cb);
-			if(vif.axi_mon_cb.arvalid === 1'b1 && vif.axi_mon_cb.arready === 1'b1) begin
-				xtn = axi_xtn::type_id::create("ar_xtn");
-				xtn.arid    = vif.axi_mon_cb.arid;
-				xtn.araddr  = vif.axi_mon_cb.araddr;
-				xtn.arlen   = vif.axi_mon_cb.arlen;
-				xtn.arsize  = vif.axi_mon_cb.arsize;
-				xtn.arburst = vif.axi_mon_cb.arburst;
-				xtn.arvalid = 1'b1;
-				xtn.arready = 1'b1;
-				ar_q.push_back(xtn);
-				`uvm_info(get_type_name(),
-				          $sformatf("AR handshake araddr=%0h arlen=%0d", xtn.araddr, xtn.arlen),
-				          UVM_MEDIUM)
-			end
-		end
-	endtask
+task write_data_channel(axi_xtn req1);
+  //req=axi_xtn::type_id::create("req1");   // ORIGINAL - threw away the popped req1 (lost awlen)
+  //req1=req;                               // ORIGINAL
+  req1.wdata = new[req1.awlen+1];
+  req1.wstrb = new[req1.awlen+1];
 
-	// ------------------------------------------------
-	// READ DATA
-	// ------------------------------------------------
-	task mon_r();
-		axi_xtn xtn;
-		forever begin
-			@(vif.axi_mon_cb);
-			if(vif.axi_mon_cb.rvalid === 1'b1 && vif.axi_mon_cb.rready === 1'b1) begin
-				rdata_beats.push_back(vif.axi_mon_cb.rdata);
-				rresp_beats.push_back(vif.axi_mon_cb.rresp);
+  foreach(req1.wdata[i])
+    begin
+      //wait((vif.axi_mon_cb.wvalid==1'b1) && (vif.axi_mon_cb.wready==1'b1))   // ORIGINAL - could catch the same beat twice
+      @(vif.axi_mon_cb);                                                                               // FIX
+      while(!((vif.axi_mon_cb.wvalid===1) && (vif.axi_mon_cb.wready===1))) @(vif.axi_mon_cb);   // FIX: === so X doesn't count
+      axi_wd=axi_xtn::type_id::create("axi_wd");
+      req1.wready = vif.axi_mon_cb.wready;
+      req1.wvalid = vif.axi_mon_cb.wvalid;
+      req1.wid = vif.axi_mon_cb.wid;
+      req1.wdata[i] = vif.axi_mon_cb.wdata;
+      req1.wstrb[i] = vif.axi_mon_cb.wstrb;
+      if(i==(req1.wdata.size-1))
+        req1.wlast = vif.axi_mon_cb.wlast;
+      //@(vif.axi_mon_cb);   // ORIGINAL - not needed, next beat starts with its own @
+      //	axi_write_data_monitor_port.write(axi_wd);
+    end
+//	`uvm_info(get_full_name(),$sformatf("from the axi_monitor - WR_DATA_CHANNEL \n %0s",req1.sprint()),UVM_LOW);
 
-				if(vif.axi_mon_cb.rlast === 1'b1) begin
-					if(ar_q.size() == 0)
-						`uvm_error("AXI_MON", "last R beat seen with no matching AR")
-					else begin
-						xtn = ar_q.pop_front();
-						xtn.rid    = vif.axi_mon_cb.rid;
-						xtn.rdata  = rdata_beats;
-						xtn.rresp  = rresp_beats;
-						xtn.rlast  = 1'b1;
-						xtn.rvalid = 1'b1;
-						xtn.rready = 1'b1;
-						axi_read_data_monitor_port.write(xtn);
-						`uvm_info(get_type_name(),
-						          $sformatf("R done, %0d beat(s), read complete", xtn.rdata.size()),
-						          UVM_MEDIUM)
-					end
-					rdata_beats.delete();
-					rresp_beats.delete();
-				end
-			end
-		end
-	endtask
+  //q1.push_back(req1);   // ORIGINAL
+  q3.push_back(req1);     // FIX: hand over to write response through q3
+  `uvm_info(get_full_name(),$sformatf("from the axi_monitor - WR_DATA_CHANNEL \n %0s",req1.sprint()),UVM_LOW);
+//req1.print();
+endtask
+
+task write_response_channel(axi_xtn req1);
+  $display("entered into wr_rsp_channel---------------------");
+
+  //req1 = axi_xtn::type_id::create("req1");   // ORIGINAL - threw away the popped req1
+  req2 = req1;
+  //wait((vif.axi_mon_cb.bvalid)&&(vif.axi_mon_cb.bready))   // ORIGINAL
+  @(vif.axi_mon_cb);                                                                   // FIX
+  while(!((vif.axi_mon_cb.bvalid===1)&&(vif.axi_mon_cb.bready===1))) @(vif.axi_mon_cb);   // FIX: === so X (during reset) doesn't count as a handshake
+
+  req1.bvalid = vif.axi_mon_cb.bvalid;
+  req1.bready = vif.axi_mon_cb.bready;
+  req2.bid = vif.axi_mon_cb.bid;
+  req2.bresp = vif.axi_mon_cb.bresp;
+  req2.bvalid = vif.axi_mon_cb.bvalid;
+  //@(vif.axi_mon_cb);   // ORIGINAL - not needed
+  `uvm_info(get_full_name(),$sformatf("from the axi_monitor - WRITE RESPONSE CHANNEL \n %0s",req2.sprint()),UVM_LOW);
+
+  //	axi_monitor_port.write(req2);
+  //	req2.print();
+endtask
+
+
+task read_address_channel();
+  //$display("entered into rd_addr_channel---------------------");
+  //	$display("arvalid=%od arready=%0d",arvalid,arready);
+
+  req3 = axi_xtn::type_id::create("req3");
+  @(vif.axi_mon_cb);
+  //	$display("arvalid=%0b arready=%0b",vif.axi_mon_cb.arvalid,vif.axi_mon_cb.arready);
+
+  //wait((vif.axi_mon_cb.arvalid)&&(vif.axi_mon_cb.arready))   // ORIGINAL
+  while(!((vif.axi_mon_cb.arvalid===1)&&(vif.axi_mon_cb.arready===1))) @(vif.axi_mon_cb);   // FIX: one check per edge, === so X doesn't count
+
+  req3.arid = vif.axi_mon_cb.arid;
+  req3.arready = vif.axi_mon_cb.arready;
+  req3.arvalid = vif.axi_mon_cb.arvalid;
+  req3.araddr = vif.axi_mon_cb.araddr;
+  req3.arlen = vif.axi_mon_cb.arlen;
+  req3.arsize = vif.axi_mon_cb.arsize;
+  req3.arburst = vif.axi_mon_cb.arburst;
+  //@(vif.axi_mon_cb);   // ORIGINAL - not needed, next call starts with its own @
+//	`uvm_info(get_full_name(),$sformatf("from the axi_monitor - READ ADDRESS CHANNEL\n %0s",req3.sprint()),UVM_LOW);
+
+  q2.push_back(req3);
+
+  `uvm_info(get_full_name(),$sformatf("from the axi_monitor - READ ADDRESS CHANNEL\n %0s",req3.sprint()),UVM_LOW);
+//req3.print();
+endtask
+
+task read_data_channel(axi_xtn req3);
+
+  //	$display("entered into rd_data_channel---------------------");
+
+  bit a;
+  req4 = axi_xtn::type_id::create("req4");
+  req4 = req3;
+  req4.rdata = new[req4.arlen+1];
+  req4.rresp=new[req4.arlen+1];
+  foreach(req4.rdata[i])
+    begin
+      //wait((vif.axi_mon_cb.rvalid)&&(vif.axi_mon_cb.rready))   // ORIGINAL
+      @(vif.axi_mon_cb);                                                                   // FIX
+      while(!((vif.axi_mon_cb.rvalid===1)&&(vif.axi_mon_cb.rready===1))) @(vif.axi_mon_cb);   // FIX: === so X doesn't count
+      //axi_read_data = axi_xtn::type_id::create("axi_read_data");
+      req4.rid = vif.axi_mon_cb.rid;
+      req4.rvalid = vif.axi_mon_cb.rvalid;
+      req4.rready = vif.axi_mon_cb.rready;
+      req4.rdata[i] = vif.axi_mon_cb.rdata;
+      //axi_read_data.temp_rdata =vif.axi_mon_cb.rdata;
+      req4.rresp[i] = vif.axi_mon_cb.rresp;
+      //	axi_read_data.temp_rdata=vif.axi_mon_cb.rdata;
+      if(i==(req4.rdata.size-1))
+        begin
+          req4.rlast = vif.axi_mon_cb.rlast;
+          a = vif.axi_mon_cb.rlast;
+        end
+      //@(vif.axi_mon_cb);   // ORIGINAL - not needed, next beat starts with its own @
+  //`uvm_info(get_full_name(),$sformatf("from the axi_monitor - READ DATA CHANNEL \n %0s",req4.sprint()),UVM_LOW);
+
+      //	axi_read_data_monitor_port.write(axi_rd);
+    end
+  //	axi_monitor_port.write(req4);
+  `uvm_info(get_full_name(),$sformatf("from the axi_monitor - READ DATA CHANNEL \n %0s",req4.sprint()),UVM_LOW);
+endtask
+
 
 endclass

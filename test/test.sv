@@ -239,7 +239,7 @@ class test1 extends test;
 		    fork
 			axi_seqh1.start(envh.axi_agent_toph.axi_agenth.axi_sequencerh);
 
-			//ahb_seqh1.start(envh.ahb_agent_toph.ahb_agenth.ahb_sequencerh);
+			ahb_seqh1.start(envh.ahb_agent_toph.ahb_agenth.ahb_sequencerh);
 		    join
 
 		    phase.drop_objection(this);
