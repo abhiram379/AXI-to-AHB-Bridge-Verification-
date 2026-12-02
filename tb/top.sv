@@ -90,9 +90,11 @@ initial
 		
 	end
 	
-	initial begin
-    $fsdbDumpfile("wave2.fsdb");
-    $fsdbDumpvars(0, Top);
-end
+	// CHANGED: $fsdb tasks only exist in VCS/Verdi, Questa errors on them.
+	// Questa already saves waves to wave_file2.wlf. Uncomment when using VCS.
+	//initial begin
+	//    $fsdbDumpfile("wave2.fsdb");
+	//    $fsdbDumpvars(0, Top);
+	//end
 	
 endmodule

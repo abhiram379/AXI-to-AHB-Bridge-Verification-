@@ -1,63 +1,79 @@
+// =====================================================================
+// AHB SEQUENCES
+// Each item = the slave's response to ONE AHB transfer.
+// These run FOREVER in the background (start them with fork..join_none),
+// so the AHB side always has a response ready whenever the bridge asks.
+// =====================================================================
 class ahb_sequence extends uvm_sequence #(ahb_xtn);
 	`uvm_object_utils(ahb_sequence)
-	env_config env_configh;
-	
-function new(string name = "ahb_sequence");
-	super.new(name);
-endfunction
 
+	function new(string name = "ahb_sequence");
+		super.new(name);
+	endfunction
 endclass
 
+
+// ---------------------------------------------------------------------
+// 1) Always OKAY, no wait states  (use this first)
+// ---------------------------------------------------------------------
 class ahb_sequence1 extends ahb_sequence;
 	`uvm_object_utils(ahb_sequence1)
-	
+
 	function new(string name = "ahb_sequence1");
 		super.new(name);
 	endfunction
-	
+
 	task body();
-		req = ahb_xtn::type_id::create("req");
-		
-		if(!uvm_config_db#(env_config)::get(null,get_full_name(),"env_config",env_configh))
-			`uvm_fatal("CONFIG","Cannot get env_config")
-			
-			//repeat((2*(env_configh.ahb_length.pop_front())))
-			//repeat((2 * env_configh.ahb_length) + 2)
-			repeat(2 * env_configh.ahb_length)
-
-				begin
-					start_item(req);
-					assert(req.randomize() with {delay_cycles == 2;});
-					finish_item(req);
-				end
-	endtask
-	
-endclass
-
-class ahb_sequence2 extends ahb_sequence;
-	`uvm_object_utils(ahb_sequence2)
-	
-	function new(string name = "ahb_sequence2");
-		super.new(name);
-	endfunction
-	
-	task body();
-		req = ahb_xtn::type_id::create("req");
-		
-		if(!uvm_config_db#(env_config)::get(null,get_full_name(),"env_config",env_configh))
-			`uvm_fatal("CONFIG","Cannot get env_config")
-
-	//repeat((2*(env_configh.ahb_length.pop_front()))+2)
-	repeat((2 * env_configh.ahb_length) + 2)
-	begin
+		forever begin
+			req = ahb_xtn::type_id::create("req");
 			start_item(req);
-			assert(req.randomize() with {delay_cycles == 2; resp == 0;});
+			if(!req.randomize() with {resp == okay;})
+				`uvm_fatal("RAND", "AHB randomization failed")
 			finish_item(req);
 		end
 	endtask
-	
 endclass
-			
-	
 
 
+// ---------------------------------------------------------------------
+// 2) OKAY with 1-3 wait states
+// ---------------------------------------------------------------------
+class ahb_sequence2 extends ahb_sequence;
+	`uvm_object_utils(ahb_sequence2)
+
+	function new(string name = "ahb_sequence2");
+		super.new(name);
+	endfunction
+
+	task body();
+		forever begin
+			req = ahb_xtn::type_id::create("req");
+			start_item(req);
+			if(!req.randomize() with {resp == okay_with_wait_state; delay_cycles inside {[1:3]};})
+				`uvm_fatal("RAND", "AHB randomization failed")
+			finish_item(req);
+		end
+	endtask
+endclass
+
+
+// ---------------------------------------------------------------------
+// 3) Random mix: mostly OKAY, some wait states, rare ERROR
+// ---------------------------------------------------------------------
+class ahb_sequence3 extends ahb_sequence;
+	`uvm_object_utils(ahb_sequence3)
+
+	function new(string name = "ahb_sequence3");
+		super.new(name);
+	endfunction
+
+	task body();
+		forever begin
+			req = ahb_xtn::type_id::create("req");
+			start_item(req);
+			if(!req.randomize() with {resp dist {okay := 6, okay_with_wait_state := 3, error := 1};})
+				`uvm_fatal("RAND", "AHB randomization failed")
+			finish_item(req);
+		end
+	endtask
+endclass

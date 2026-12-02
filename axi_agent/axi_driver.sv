@@ -44,8 +44,8 @@ task run_phase(uvm_phase phase);
   vif.axi_drv_cb.awvalid <= 1'b0;   // FIX: start every handshake signal at a known 0
   vif.axi_drv_cb.wvalid  <= 1'b0;   // FIX
   vif.axi_drv_cb.arvalid <= 1'b0;   // FIX
-  vif.axi_drv_cb.bready  <= 1'b0;   // FIX
-  vif.axi_drv_cb.rready  <= 1'b0;   // FIX
+  vif.axi_drv_cb.bready  <= 1'b1;   // CHANGED: bridge only releases B/R when bready AND rready are both 1 -> keep both high
+  vif.axi_drv_cb.rready  <= 1'b1;   // CHANGED
   forever begin
   seq_item_port.get_next_item(req);
   send_to_dut(req);
@@ -55,48 +55,63 @@ endtask
 
 task send_to_dut(axi_xtn req);
   `uvm_info(get_full_name(),$sformatf("From axi_driver \n %s",req.sprint),UVM_LOW);
-  q1.push_back(req);
-  q2.push_back(req);
-  q3.push_back(req);
-  q4.push_back(req);
-  q5.push_back(req);
+  // CHANGED: only queue the channels this transaction actually uses
+  if(req.awvalid) begin
+    q1.push_back(req);
+    q2.push_back(req);
+    q3.push_back(req);
+  end
+  if(req.arvalid) begin
+    q4.push_back(req);
+    q5.push_back(req);
+  end
 
   fork
     begin
-      sem3.get(1);
-      write_address_channel(q1.pop_front());
-      sem1.put(1);
-      sem3.put(1);
+      if(req.awvalid) begin   // CHANGED: skip if not requested
+        sem3.get(1);
+        write_address_channel(q1.pop_front());
+        sem1.put(1);
+        sem3.put(1);
+      end
     end
 
     begin
-      sem4.get(1);
-      sem1.get(1);
-      write_data_channel(q2.pop_front());
-      sem2.put(1);
-      sem4.put(1);
+      if(req.awvalid) begin   // CHANGED: skip if not requested
+        sem4.get(1);
+        sem1.get(1);
+        write_data_channel(q2.pop_front());
+        sem2.put(1);
+        sem4.put(1);
+      end
     end
 
     begin
-      sem5.get(1);
-      sem2.get(1);
-      write_response_channel(q3.pop_front());
-      sem5.put(1);
+      if(req.awvalid) begin   // CHANGED: skip if not requested
+        sem5.get(1);
+        sem2.get(1);
+        write_response_channel(q3.pop_front());
+        sem5.put(1);
+      end
 
     end
 
     begin
-      sem7.get(1);
-      read_address_channel(q4.pop_front());
-      sem6.put(1);
-      sem7.put(1);
+      if(req.arvalid) begin   // CHANGED: skip if not requested
+        sem7.get(1);
+        read_address_channel(q4.pop_front());
+        sem6.put(1);
+        sem7.put(1);
+      end
     end
 
     begin
-      sem8.get(1);
-      sem6.get(1);
-      read_data_channel(q5.pop_front());
-      sem8.put(1);
+      if(req.arvalid) begin   // CHANGED: skip if not requested
+        sem8.get(1);
+        sem6.get(1);
+        read_data_channel(q5.pop_front());
+        sem8.put(1);
+      end
     end
   join_any
 endtask
@@ -150,7 +165,7 @@ task write_response_channel(axi_xtn req);
   @(vif.axi_drv_cb);
 
   wait(vif.axi_drv_cb.bvalid)
-  vif.axi_drv_cb.bready<=1'b0;
+  //vif.axi_drv_cb.bready<=1'b0;   // CHANGED: keep bready high (bridge needs bready & rready)
   repeat(req.delay_cycles)
     @(vif.axi_drv_cb);
 endtask
@@ -183,7 +198,7 @@ task read_data_channel(axi_xtn req);
         @(vif.axi_drv_cb);
 
         wait(vif.axi_drv_cb.rvalid)
-        vif.axi_drv_cb.rready<=1'b0;
+        //vif.axi_drv_cb.rready<=1'b0;   // CHANGED: keep rready high (bridge needs bready & rready)
         repeat(req.delay_cycles)
           @(vif.axi_drv_cb);
       end

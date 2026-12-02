@@ -36,16 +36,33 @@ class ahb_xtn extends uvm_sequence_item;
     endfunction
 
     function void do_print(uvm_printer printer);
-        super.do_print(printer);
+    super.do_print(printer);
 
-        printer.print_field("hwrite", hwrite, 1, UVM_DEC);
-        printer.print_field("haddr", haddr, 32, UVM_HEX);
-        printer.print_field("htrans", htrans, 2, UVM_BIN);
-        printer.print_field("hsize", hsize, 3, UVM_DEC);
-        printer.print_field("hburst", hburst, 3, UVM_DEC);
-        printer.print_field("hrdata", hrdata, 64, UVM_HEX);
-        printer.print_field("delay_cycles", delay_cycles, 2, UVM_DEC);
-        printer.print_field("resp", resp, 2, UVM_DEC);
-    endfunction
+    // AHB ADDRESS / CONTROL SIGNALS
+    printer.print_field("haddr",     haddr,     32, UVM_HEX);
+    printer.print_field("htrans",    htrans,     2, UVM_BIN);
+    printer.print_field("hwrite",    hwrite,     1, UVM_DEC);
+    printer.print_field("hsize",     hsize,      3, UVM_DEC);
+    printer.print_field("hburst",    hburst,     3, UVM_DEC);
+
+    // AHB WRITE DATA
+    printer.print_field("hwdata",    hwdata,    64, UVM_HEX);
+
+    // AHB BUS REQUEST SIGNALS
+    printer.print_field("hbusreq",   hbusreq,    1, UVM_DEC);
+    printer.print_field("hlock",     hlock,      1, UVM_DEC);
+
+    // AHB RESPONSE SIGNALS
+    printer.print_field("hrdata",    hrdata,    64, UVM_HEX);
+    printer.print_field("hready",    hready,     1, UVM_DEC);
+    printer.print_field("hresp",     hresp,      2, UVM_BIN);
+    printer.print_field("hgrant",    hgrant,     1, UVM_DEC);
+    printer.print_field("hmaster",   hmaster,    4, UVM_DEC);
+
+    // RANDOMIZED CONTROL FIELDS
+    printer.print_field("delay_cycles", delay_cycles, 2, UVM_DEC);
+    printer.print_field("resp",         resp,         2, UVM_DEC);
+
+endfunction
 
 endclass
